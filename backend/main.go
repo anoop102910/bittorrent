@@ -40,73 +40,71 @@ func main() {
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	fmt.Println("Handling connection from ", conn.RemoteAddr())
+
 	conn.Write([]byte("Hello from server!\n"))
 	conn.Write([]byte("What do you want from me bullshit\n"))
-	fmt.Println(bufio.NewReader(conn).ReadString('\n'))
+
+	reader := bufio.NewReader(conn)
+	fmt.Println(reader.ReadString('\n'))
+
+	// read file request
+	fileReq, err := reader.ReadString('\n')
+
+	fileReq = strings.TrimSpace(fileReq)
+	fmt.Println(fileReq)
+
+	if err != nil {
+		fmt.Println("Error reading:", err.Error())
+	}
+
+	file, err := os.Open(fileReq)
+
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	defer file.Close()
+
+	buf := make([]byte, 1024*10)
+	pieces := ""
+	var l uint = 0
 	for {
-		fileReq, err := bufio.NewReader(conn).ReadString('\n')
+		n, err := file.Read(buf)
 
-		fileReq = strings.TrimSpace(fileReq)
-		fmt.Println(fileReq)
-		if err != nil {
-			fmt.Println("Error reading:", err.Error())
-			continue
+		if n > 0 {
+			bytePiece := sha256.Sum256(buf[n:])
+			piece := hex.EncodeToString(bytePiece[:])
+			pieces += piece
+			l++
 		}
-
-		file, err := os.Open(fileReq)
 
 		if err != nil {
 			fmt.Println(err)
-			conn.Write([]byte(err.Error()))
-			continue
+			break
 		}
-
-		defer file.Close()
-
-		buf := make([]byte, 1024*10)
-		pieces := ""
-		var l uint = 0
-		for {
-			n, err := file.Read(buf)
-
-			if n > 0 {
-				bytePiece := sha256.Sum256(buf[n:])
-				piece := hex.EncodeToString(bytePiece[:])
-				pieces += piece
-				l++
-			}
-
-			if err != nil {
-				fmt.Println(err)
-				conn.Write([]byte(err.Error()))
-				break
-			}
-		}
-
-		fileName := file.Name()
-
-		data := TorrentFile{fileName, 1, l, pieces}
-
-		jsonData, err := json.Marshal(data)
-
-		fmt.Println(string(jsonData))
-
-		if err != nil {
-			conn.Write([]byte(err.Error()))
-		}
-
-		conn.Write([]byte(string(jsonData) + "\n"))
-		break
 	}
-	for {
-		msg, err := bufio.NewReader(conn).ReadString('\n')
-		if err != nil {
-			fmt.Println("Error reading:", err.Error())
-			return
-		}
 
-		fmt.Print("Message from client: ", msg)
-		conn.Write([]byte("Message received: " + msg))
+	fileName := file.Name()
 
+	data := TorrentFile{fileName, 1, l, pieces}
+
+	jsonData, err := json.Marshal(data)
+
+	fmt.Println(string(jsonData))
+
+	if err != nil {
+		// conn.Write([]byte(err.Error()))
 	}
+
+	// send torrent file
+	conn.Write([]byte(string(jsonData) + "\n"))
+
+	msg, err := reader.ReadString('\n')
+	if err != nil {
+		fmt.Println("Error reading:", err.Error())
+	}
+
+	fmt.Print("Message from client: ", msg)
+	conn.Write([]byte("Message received: " + msg))
+
 }

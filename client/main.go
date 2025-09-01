@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"strings"
 )
 
 func main() {
@@ -12,6 +13,12 @@ func main() {
 		panic(err)
 	}
 	defer conn.Close()
+	reader := bufio.NewReader(conn)
+
+	handleshaeke, err := reader.ReadString('\n')
+	fmt.Println(handleshaeke)
+	handleshaeke2, err := reader.ReadString('\n')
+	fmt.Println(handleshaeke2)
 
 	conn.Write([]byte("Hello from client\n"))
 
@@ -21,9 +28,13 @@ func main() {
 
 	conn.Write([]byte(fileName + "\n"))
 
-	torrentFile, err := bufio.NewReader(conn).ReadString('\n')
+	// read the torrent file
+	res, err := reader.ReadString('\n')
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(torrentFile)
+	res = strings.TrimSpace(res)
+	fmt.Println(res)
+
+	conn.Write([]byte("Let's startt sharing file ok\n"))
 }
