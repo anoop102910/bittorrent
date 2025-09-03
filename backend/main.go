@@ -8,15 +8,17 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 )
 
 type TorrentFile struct {
-	Name        string `json:name`
-	Length      uint   `json:length`
-	PieceLength uint   `json:pieceLength`
-	Pieces      string `json:pieces`
+	Name       string `json:"name"`
+	PieceCount int    `json:"pieceCount"`
+	Pieces     string `json:"pieces"`
 }
+
+const PIECE_SIZE = 1024 * 10
 
 func main() {
 	listener, err := net.Listen("tcp", "localhost:8080")
@@ -37,6 +39,56 @@ func main() {
 	}
 }
 
+func createTorrentFile(fileName string) (*TorrentFile, error) {
+	file, err := os.Open(fileName)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer file.Close()
+
+	buf := make([]byte, PIECE_SIZE)
+	pieces := ""
+	var l int = 0
+	for {
+		n, err := file.Read(buf)
+
+		if n > 0 {
+			bytePiece := sha256.Sum256(buf[:n])
+			piece := hex.EncodeToString(bytePiece[:])
+			pieces += piece
+			l++
+		}
+
+		if err != nil {
+			if err.Error() == "EOF" {
+				break
+			} else {
+				return nil, err
+			}
+		}
+	}
+
+	return &TorrentFile{file.Name(), l, pieces}, nil
+}
+
+func getPiece(fileName string, offset int) ([]byte, error) {
+	file, err := os.Open(fileName)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	buf := make([]byte, PIECE_SIZE)
+	n, err := file.ReadAt(buf, int64(offset*PIECE_SIZE))
+	if err != nil && err.Error() != "EOF" {
+		return nil, err
+	}
+
+	return buf[:n], nil
+}
+
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	fmt.Println("Handling connection from ", conn.RemoteAddr())
@@ -49,7 +101,6 @@ func handleConnection(conn net.Conn) {
 
 	// read file request
 	fileReq, err := reader.ReadString('\n')
-
 	fileReq = strings.TrimSpace(fileReq)
 	fmt.Println(fileReq)
 
@@ -57,54 +108,42 @@ func handleConnection(conn net.Conn) {
 		fmt.Println("Error reading:", err.Error())
 	}
 
-	file, err := os.Open(fileReq)
+	torrentFile, err := createTorrentFile(fileReq)
 
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	defer file.Close()
-
-	buf := make([]byte, 1024*10)
-	pieces := ""
-	var l uint = 0
-	for {
-		n, err := file.Read(buf)
-
-		if n > 0 {
-			bytePiece := sha256.Sum256(buf[n:])
-			piece := hex.EncodeToString(bytePiece[:])
-			pieces += piece
-			l++
-		}
-
-		if err != nil {
-			fmt.Println(err)
-			break
-		}
-	}
-
-	fileName := file.Name()
-
-	data := TorrentFile{fileName, 1, l, pieces}
-
-	jsonData, err := json.Marshal(data)
-
-	fmt.Println(string(jsonData))
-
-	if err != nil {
-		// conn.Write([]byte(err.Error()))
-	}
+	jsonData, err := json.Marshal(torrentFile)
 
 	// send torrent file
 	conn.Write([]byte(string(jsonData) + "\n"))
+	conn.Write([]byte("Do u want to start sharing files. Say - yes or no\n"))
 
 	msg, err := reader.ReadString('\n')
 	if err != nil {
 		fmt.Println("Error reading:", err.Error())
 	}
 
-	fmt.Print("Message from client: ", msg)
-	conn.Write([]byte("Message received: " + msg))
+	fmt.Println("message recieved", msg)
+	if strings.TrimSpace(msg) != "yes" {
+		conn.Write([]byte("are u bullshit, go away"))
+		conn.Close()
+		return
+	}
+	fmt.Println("Server: askgin user to what peice to send")
+	conn.Write([]byte("Which piece do you want to select - \n"))
 
+	var pieceOffset int
+	for {
+		res, _ := reader.ReadString('\n')
+
+		pieceOffset, _ = strconv.Atoi(strings.TrimSpace(res))
+		fmt.Println("server: received - ", pieceOffset)
+
+		if pieceOffset > torrentFile.PieceCount {
+			conn.Write([]byte("Out of index bullshit"))
+		} else {
+			break
+		}
+	}
+
+	piece, err := getPiece(torrentFile.Name, pieceOffset)
+	conn.Write(piece)
 }
