@@ -17,7 +17,7 @@ func main() {
 	r := gin.Default()
 	torrentToPeer := make(map[string][]Peer)
 
-	r.POST("/online", func(ctx *gin.Context) {
+	r.POST("/announce", func(ctx *gin.Context) {
 		var Body struct {
 			TrackerHash string `json:"torrent"`
 			Ip          string `json:"ip"`
