@@ -1,17 +1,16 @@
 package main
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
-	"strings"
+	"time"
 )
 
 type Peer struct {
@@ -34,7 +33,6 @@ func getPeers(hash string) []Peer {
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(resp.Body)
-	fmt.Println("Response recieved from server  - ", string(body))
 
 	var peerJson PeerJson
 	err = json.Unmarshal(body, &peerJson)
@@ -42,8 +40,6 @@ func getPeers(hash string) []Peer {
 	if err != nil {
 		panic(err)
 	}
-
-	fmt.Println("List of all the peers - ", peerJson.Peers)
 
 	return peerJson.Peers
 }
@@ -62,7 +58,7 @@ func getTorrentFile(hash string) TorrentFile {
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(resp.Body)
-	fmt.Println("Response recieved from server  - ", string(body))
+	fmt.Println(string(body))
 
 	var torrentJson TorrentJson
 	err = json.Unmarshal(body, &torrentJson)
@@ -70,8 +66,6 @@ func getTorrentFile(hash string) TorrentFile {
 	if err != nil {
 		panic(err)
 	}
-
-	fmt.Println("List of all the peers - ", torrentJson.TorrentFile)
 
 	return torrentJson.TorrentFile
 }
@@ -88,78 +82,123 @@ func leech() {
 	fmt.Println(peers)
 	fmt.Println(torrentFile)
 
-	peer := peers[0]
+	for _, peer := range peers {
+		wg.Add(1)
+		go func(p Peer) {
+			defer wg.Done()
+			handlePeers(peer, torrentFile)
+		}(peer)
+	}
+
+}
+
+type BitHandShake struct {
+	Pstrlen   int    `json:"pstrlen"`
+	Pstr      string `json:"pstr"`
+	Reserved  string `json:"reserved"`
+	Info_hash string `json:"info_hash"`
+	Peer_id   string `json:"peer_id"`
+}
+
+func verifyHandShake(bitHandShake BitHandShake) bool {
+	return true
+}
+
+func handkeShake(decoder *json.Decoder) {
+	var bitHandShake BitHandShake
+	decoder.Decode(&bitHandShake)
+	fmt.Println(bitHandShake)
+
+	if !verifyHandShake(bitHandShake) {
+		return
+	}
+}
+
+func handlePeers(peer Peer, torrentFile TorrentFile) {
+	fmt.Println("handlePeers")
 
 	conn, err := net.Dial("tcp", peer.Ip+":"+peer.Port)
-
 	if err != nil {
 		panic(err)
 	}
 	defer conn.Close()
 
-	reader := bufio.NewReader(conn)
+	encoder := json.NewEncoder(conn)
+	decoder := json.NewDecoder(conn)
 
-	handShake, _ := reader.ReadString('\n')
-	fmt.Println(strings.TrimSpace(handShake))
+	fmt.Println("Connection success")
 
-	conn.Write([]byte("Hello from client\n"))
+	handkeShake(decoder)
 
-	res, err := reader.ReadString('\n')
+	peerBitField := make([]byte, torrentFile.PieceCount)
+	decoder.Decode(&peerBitField)
+	fmt.Println("peerbitfield - ", peerBitField)
+
+	fmt.Println("Client: Here is the bitfield I have- ", string(peerBitField))
+
+	fmt.Print("Do you want to start leeching - yes/no: ")
+	var input string
+	fmt.Scanln(&input)
+	if input != "yes" {
+		os.Exit(0)
+	}
+	pieceCount := torrentFile.PieceCount
+
+	myBitField := make([]byte, pieceCount)
+	var piecesReq []int
+	src := rand.NewSource(time.Now().UnixNano())
+	r := rand.New(src)
+
+	var i = 0
+	for {
+		randNum := r.Intn(int(pieceCount))
+		if peerBitField[randNum] == 1 && myBitField[randNum] == 0 {
+			piecesReq = append(piecesReq, randNum)
+			myBitField[randNum] = 1
+			i++
+			if i > pieceCount/4 {
+				break
+			}
+		}
+	}
+
+	fmt.Println("Me:  Requesting for piece 	- ", piecesReq)
+
+	err = encoder.Encode(piecesReq)
 	if err != nil {
 		panic(err)
 	}
-
-	res = strings.TrimSpace(res)
-	fmt.Println(res)
-
-	if err != nil {
-		panic(err)
-	}
-
-	res, _ = reader.ReadString('\n')
-	fmt.Println(res)
-
-	var userResponse string
-	fmt.Scanln(&userResponse)
-
-	conn.Write([]byte(userResponse + "\n"))
-
-	res, _ = reader.ReadString('\n')
-	fmt.Println(res)
-
-	// src := rand.NewSource(time.Now().UnixNano())
-	// r := rand.New(src)
-	// randNum := r.Intn(int(torrentFile.PieceCount))
-	randNum := 1
-
-	fmt.Println("Client:  asking user for peice - ", randNum)
-	conn.Write([]byte(strconv.Itoa(randNum) + "\n"))
 
 	filePath := torrentFile.Name
 
-	buf := make([]byte, PIECE_SIZE)
-	n, err := reader.Read(buf)
-	if err != nil {
-		panic(err)
+	type PieceOutput struct {
+		Piece  []byte `json:"piece"`
+		Offset int    `json:"offset"`
 	}
+	var pieces []PieceOutput
 
-	shaOfPiece := torrentFile.Pieces[randNum*64 : (randNum+1)*64]
-	newSha := sha256.Sum256(buf[:n])
+	decoder.Decode(&pieces)
 
-	fmt.Println("SHA prev, new - ", shaOfPiece, " ", hex.EncodeToString(newSha[:]))
+	for _, piece := range pieces {
 
-	if shaOfPiece != hex.EncodeToString(newSha[:]) {
-		fmt.Println("are mdc galat file send kriba hein")
-		conn.Close()
-		return
+		shaOfPiece := torrentFile.Pieces[piece.Offset*64 : (piece.Offset+1)*64]
+		newSha := sha256.Sum256(piece.Piece)
+
+		fmt.Println("SHA prev, new - ", shaOfPiece, " ", hex.EncodeToString(newSha[:]))
+
+		if shaOfPiece != hex.EncodeToString(newSha[:]) {
+			fmt.Println("Piece SHA not matched. Closing connection...")
+			conn.Close()
+			return
+		}
+
+		file, err := os.Create(filePath)
+		if err != nil {
+			panic(err)
+		}
+		defer file.Close()
+
+		file.WriteAt(piece.Piece, int64(piece.Offset*PIECE_SIZE))
+		time.Sleep(10 * time.Second)
 	}
-
-	file, err := os.Create(filePath)
-	if err != nil {
-		panic(err)
-	}
-	defer file.Close()
-
-	file.WriteAt(buf[:n], int64(randNum*PIECE_SIZE))
-
 }

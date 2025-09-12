@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 )
 
@@ -39,4 +40,26 @@ func seed() {
 	body, _ := io.ReadAll(resp.Body)
 	fmt.Println("Server resposne: ", string(body))
 
+	startListening(torrentFile)
+
+}
+
+func startListening(torrentFile *TorrentFile) {
+	listener, err := net.Listen("tcp", "localhost:8080")
+	if err != nil {
+		fmt.Println("Error listening:", err.Error())
+		return
+	}
+	defer listener.Close()
+
+	fmt.Println("Listening on " + listener.Addr().String())
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			fmt.Println("Error accepting: ", err.Error())
+			return
+		}
+		fmt.Println("Accepted connection from ", conn.RemoteAddr())
+		go handleConnection(conn, torrentFile)
+	}
 }

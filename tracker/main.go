@@ -72,7 +72,7 @@ func main() {
 
 	r.GET("/torrent-file/:trackerHash", func(ctx *gin.Context) {
 		var hash = ctx.Param("trackerHash")
-		ctx.JSON(200, gin.H{"peers": torrentFileMap[hash]})
+		ctx.JSON(200, gin.H{"torrentFile": torrentFileMap[hash]})
 	})
 
 	fmt.Println("running on port 8000")
