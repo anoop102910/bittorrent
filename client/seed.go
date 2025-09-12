@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 )
 
 func seed() {
+	var fileName string
 	fmt.Print("Enter the file name: ")
 	fmt.Scanln(&fileName)
 
@@ -18,48 +15,36 @@ func seed() {
 
 	fmt.Println("Hash generated :", hash)
 
-	data := map[string]interface{}{
-		"trackerHash": hash,
-		"peer": map[string]interface{}{
-			"ip":   "localhost",
-			"port": PORT,
-		},
-		"torrentFile": torrentFile,
-	}
-
-	jsonData, _ := json.Marshal(data)
-
-	resp, err := http.Post("http://localhost:8000/announce", "applicaton/json", bytes.NewBuffer(jsonData))
-
-	if err != nil {
-		panic(err)
-	}
-
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	fmt.Println("Server resposne: ", string(body))
+	announce(hash, torrentFile)
 
 	startListening(torrentFile)
 
 }
-
 func startListening(torrentFile *TorrentFile) {
-	listener, err := net.Listen("tcp", "localhost:8080")
-	if err != nil {
-		fmt.Println("Error listening:", err.Error())
-		return
+	var listener net.Listener
+	var err error
+	port := 8080
+
+	for {
+		listener, err = net.Listen("tcp", fmt.Sprintf("localhost:%d", port))
+		if err != nil {
+			fmt.Println("Port", port, "busy, trying next...")
+			port++
+			continue
+		}
+		break
 	}
 	defer listener.Close()
 
-	fmt.Println("Listening on " + listener.Addr().String())
+	fmt.Println("Listening on", listener.Addr().String())
+
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			fmt.Println("Error accepting: ", err.Error())
-			return
+			fmt.Println("Error accepting:", err.Error())
+			continue
 		}
-		fmt.Println("Accepted connection from ", conn.RemoteAddr())
+		fmt.Println("Accepted connection from", conn.RemoteAddr())
 		go handleConnection(conn, torrentFile)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	// "time"
 )
 
 func genPeerId() string {
@@ -58,6 +57,11 @@ func handleConnection(conn net.Conn, torrentFile *TorrentFile) {
 
 		decoder.Decode(&piecesReq)
 
+		if len(piecesReq) == 0 {
+			fmt.Println("file sent success")
+			break
+		}
+
 		fmt.Println("Client: Requesting for piece - ", piecesReq)
 
 		for _, pieceOffset := range piecesReq {
@@ -67,7 +71,6 @@ func handleConnection(conn net.Conn, torrentFile *TorrentFile) {
 			}
 
 			piece, err := getPiece(torrentFile.Name, pieceOffset)
-			fmt.Println("got piece", string(piece))
 
 			if err != nil {
 				panic(err)
@@ -76,8 +79,6 @@ func handleConnection(conn net.Conn, torrentFile *TorrentFile) {
 		}
 		fmt.Println("Me: Sending pieces: ", len(pieces))
 		encoder.Encode(pieces)
-		// time.Sleep(10 * time.Second)
-		break
 	}
 
 }

@@ -19,6 +19,16 @@ type Peer struct {
 	LastSeen string `json:"last_seen"`
 }
 
+type PeerSession struct {
+	Peer        Peer
+	TorrentFile *TorrentFile
+	Conn        net.Conn
+	Encoder     *json.Encoder
+	Decoder     *json.Decoder
+	MyBitField  []byte
+	FilePath    string
+}
+
 type PeerJson struct {
 	Peers []Peer `json:"peers"`
 }
@@ -114,8 +124,18 @@ func handkeShake(decoder *json.Decoder) {
 	}
 }
 
+func isFileDone(bitField *[]byte) bool {
+	for i := range *bitField {
+		if i == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func handlePeers(peer Peer, torrentFile TorrentFile) {
 	fmt.Println("handlePeers")
+	filePath := "download/image.png"
 
 	conn, err := net.Dial("tcp", peer.Ip+":"+peer.Port)
 	if err != nil {
@@ -145,60 +165,75 @@ func handlePeers(peer Peer, torrentFile TorrentFile) {
 	pieceCount := torrentFile.PieceCount
 
 	myBitField := make([]byte, pieceCount)
-	var piecesReq []int
 	src := rand.NewSource(time.Now().UnixNano())
 	r := rand.New(src)
 
-	var i = 0
-	for {
-		randNum := r.Intn(int(pieceCount))
-		if peerBitField[randNum] == 1 && myBitField[randNum] == 0 {
-			piecesReq = append(piecesReq, randNum)
-			myBitField[randNum] = 1
-			i++
-			if i > pieceCount/4 {
-				break
-			}
-		}
-	}
-
-	fmt.Println("Me:  Requesting for piece 	- ", piecesReq)
-
-	err = encoder.Encode(piecesReq)
+	file, err := os.Create(filePath)
 	if err != nil {
 		panic(err)
 	}
+	defer file.Close()
 
-	filePath := torrentFile.Name
+	var count int
+	var alreadySeeder bool
 
-	type PieceOutput struct {
-		Piece  []byte `json:"piece"`
-		Offset int    `json:"offset"`
-	}
-	var pieces []PieceOutput
-
-	decoder.Decode(&pieces)
-
-	for _, piece := range pieces {
-
-		shaOfPiece := torrentFile.Pieces[piece.Offset*64 : (piece.Offset+1)*64]
-		newSha := sha256.Sum256(piece.Piece)
-
-		fmt.Println("SHA prev, new - ", shaOfPiece, " ", hex.EncodeToString(newSha[:]))
-
-		if shaOfPiece != hex.EncodeToString(newSha[:]) {
-			fmt.Println("Piece SHA not matched. Closing connection...")
-			conn.Close()
-			return
+	for !isFileDone(&myBitField) {
+		var piecesReq []int
+		var i = 0
+		for {
+			randNum := r.Intn(int(pieceCount))
+			if peerBitField[randNum] == 1 && myBitField[randNum] == 0 {
+				piecesReq = append(piecesReq, randNum)
+				myBitField[randNum] = 1
+				i++
+				if i > pieceCount/4 {
+					break
+				}
+			}
 		}
 
-		file, err := os.Create(filePath)
+		fmt.Println("Me:  Requesting for piece 	- ", piecesReq)
+
+		err = encoder.Encode(piecesReq)
 		if err != nil {
 			panic(err)
 		}
-		defer file.Close()
 
-		file.WriteAt(piece.Piece, int64(piece.Offset*PIECE_SIZE))
-		time.Sleep(10 * time.Second)
+		type PieceOutput struct {
+			Piece  []byte `json:"piece"`
+			Offset int    `json:"offset"`
+		}
+		var pieces []PieceOutput
+
+		decoder.Decode(&pieces)
+
+		for _, piece := range pieces {
+
+			shaOfPiece := torrentFile.Pieces[piece.Offset*64 : (piece.Offset+1)*64]
+			newSha := sha256.Sum256(piece.Piece)
+
+			fmt.Println("SHA prev, new - ", shaOfPiece, " ", hex.EncodeToString(newSha[:]))
+
+			if shaOfPiece != hex.EncodeToString(newSha[:]) {
+				fmt.Println("Piece SHA not matched. Closing connection...")
+				conn.Close()
+				return
+			}
+
+			file.WriteAt([]byte(piece.Piece), int64(piece.Offset*PIECE_SIZE))
+		}
+
+		count += len(pieces)
+
+		if !alreadySeeder && count > 10 {
+			alreadySeeder = true
+			go becomeSeeder(&torrentFile)
+		}
 	}
+
+	encoder.Encode([]int{})
+}
+
+func becomeSeeder(torrentFile *TorrentFile) {
+	startListening(torrentFile)
 }

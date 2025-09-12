@@ -5,8 +5,6 @@ import (
 	"sync"
 )
 
-var fileName string
-
 var wg sync.WaitGroup
 
 func main() {
